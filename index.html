@@ -1,1 +1,349 @@
 
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>HANZA</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#fff;font:15px Arial,sans-serif}
+header{padding:18px;background:#151f32;font-size:24px;font-weight:bold}
+nav{display:flex;gap:6px;overflow:auto;padding:10px;background:#151f32}
+button{border:0;border-radius:9px;padding:12px;background:#30415f;color:white;font-weight:bold}
+nav button{white-space:nowrap}
+button.primary{background:#397cff}
+button.green{background:#07875e}
+button.red{background:#a33d4b}
+main{padding:12px;max-width:850px;margin:auto}
+.panel{background:#172238;padding:14px;border-radius:13px;margin-bottom:12px}
+h2{font-size:19px;margin-top:0}
+input,textarea,select{width:100%;padding:12px;margin:5px 0 10px;background:#0c1629;color:white;border:1px solid #394963;border-radius:8px;font-size:15px}
+textarea{min-height:120px}
+.row{display:flex;gap:8px}
+.row>*{flex:1;min-width:0}
+.item{border-top:1px solid #394963;padding:12px 0}
+.small{color:#9eacc2;font-size:12px}
+.hidden{display:none!important}
+.count{text-align:center;font-size:42px;font-weight:bold;padding:18px}
+.actions{display:flex;gap:7px;flex-wrap:wrap}
+.actions button{flex:1}
+.status{background:#0c1629;padding:10px;border-radius:8px;margin:8px 0;white-space:pre-wrap}
+label{font-size:13px;color:#aab8cc}
+</style>
+</head>
+<body>
+<header>HANZA <div class="small">Рабочий сбор и ордера</div></header>
+
+<nav>
+<button onclick="tab('jobs')">Рабочие</button>
+<button onclick="tab('photo')">Фото рабочки</button>
+<button onclick="tab('pick')">Сбор</button>
+<button onclick="tab('history')">Выполнено</button>
+</nav>
+
+<main>
+<section id="jobs">
+<div class="panel">
+<h2>Добавить позицию</h2>
+<label>Name</label><input id="name" placeholder="Название детали">
+<div class="row">
+<div><label>Order</label><input id="order" placeholder="794873"></div>
+<div><label>Part</label><input id="part" placeholder="10022570"></div>
+</div>
+<div class="row">
+<div><label>Address</label><input id="address" placeholder="AK-11-11"></div>
+<div><label>Qty</label><input id="qty" type="number" value="1" min="1"></div>
+</div>
+<button class="primary" onclick="addJob()">Добавить</button>
+</div>
+<div class="panel"><h2>Активные позиции</h2><div id="jobList"></div></div>
+</section>
+
+<section id="photo" class="hidden">
+<div class="panel">
+<h2>Распознавание фото</h2>
+<p class="small">Загрузи фотографию или скриншот рабочки. Распознавание выполняется в браузере.</p>
+<input id="photoFile" type="file" accept="image/*">
+<button class="primary" onclick="recognize()">Распознать фото</button>
+<div id="ocrStatus" class="status">Ожидаю фотографию.</div>
+<label>Распознанный текст</label>
+<textarea id="ocrText" placeholder="Здесь появится текст..."></textarea>
+<button onclick="parseOCR()">Разобрать таблицу</button>
+<div id="preview"></div>
+</div>
+</section>
+
+<section id="pick" class="hidden">
+<div class="panel">
+<h2>Сбор деталей</h2>
+<select id="pickSelect" onchange="showPick()"></select>
+<div id="pickInfo" class="status">Выбери позицию.</div>
+<div class="count" id="counter">0 / 0</div>
+<div class="actions">
+<button onclick="addCount(1)">+1</button>
+<button onclick="addCount(5)">+5</button>
+<button onclick="undo()">Отменить</button>
+<button class="green" onclick="finish()">Завершить</button>
+</div>
+</div>
+<div class="panel">
+<h2>Голосовой счётчик</h2>
+<div id="voiceStatus" class="status">Нажми «Начать» и скажи «собрал пять».</div>
+<div class="actions">
+<button class="primary" onclick="startVoice()">Начать</button>
+<button onclick="stopVoice()">Остановить</button>
+</div>
+<p class="small">Команды: «собрал пять», «собрал 5», «добавь пять», «сколько осталось», «отмени последнее».</p>
+</div>
+</section>
+
+<section id="history" class="hidden">
+<div class="panel"><h2>Выполненные позиции</h2><div id="historyList"></div></div>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const load=(key,def)=>{try{return JSON.parse(localStorage.getItem(key))||def}catch{return def}};
+const save=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
+
+let jobs=load('hanza_jobs',[]);
+let counts=load('hanza_counts',{});
+let history=load('hanza_history',[]);
+let selected=null,recognition=null,previewRows=[];
+
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function tab(id){
+document.querySelectorAll('main section').forEach(x=>x.classList.add('hidden'));
+$(id).classList.remove('hidden');
+if(id==='jobs')render();
+if(id==='pick'){fillSelect();showPick()}
+if(id==='history')renderHistory();
+}
+
+function normAddress(s){
+let x=String(s||'').trim().toUpperCase().replace(/\s/g,'');
+let m=x.match(/^([A-Z]{1,4})-?(\d{1,2})-?(\d{1,2})$/);
+return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:x;
+}
+
+function addJob(data){
+let d=data||{
+name:$('name').value.trim(),
+order:$('order').value.trim(),
+part:$('part').value.trim(),
+address:normAddress($('address').value),
+qty:Number($('qty').value)||1
+};
+if(!d.name&&!d.order&&!d.part){alert('Заполни хотя бы одно поле');return}
+d={id:uid(),name:d.name||'',order:d.order||'',part:d.part||'',address:normAddress(d.address),qty:Number(d.qty)||1};
+jobs.push(d);
+save('hanza_jobs',jobs);
+if(!data){['name','order','part','address'].forEach(id=>$(id).value='');$('qty').value=1}
+render();fillSelect();
+}
+
+function render(){
+$('jobList').innerHTML=jobs.length?jobs.map(j=>`
+<div class="item">
+<b>${esc(j.name||'Без названия')}</b>
+<div class="small">Order: ${esc(j.order)} · Part: ${esc(j.part)}</div>
+<div class="small">Address: ${esc(j.address)} · Qty: ${j.qty}</div>
+<div class="actions">
+<button onclick="choose('${j.id}')">Собирать</button>
+<button onclick="editJob('${j.id}')">Изменить</button>
+<button class="red" onclick="deleteJob('${j.id}')">Удалить</button>
+</div></div>`).join(''):'<p class="small">Рабочих позиций пока нет.</p>';
+}
+
+function editJob(id){
+let j=jobs.find(x=>x.id===id);if(!j)return;
+let q=prompt('Новое количество',j.qty);
+if(q===null)return;
+j.qty=Math.max(1,Number(q)||j.qty);
+save('hanza_jobs',jobs);render();showPick();
+}
+
+function deleteJob(id){
+if(!confirm('Удалить позицию?'))return;
+jobs=jobs.filter(j=>j.id!==id);
+delete counts[id];
+save('hanza_jobs',jobs);save('hanza_counts',counts);
+render();fillSelect();showPick();
+}
+
+function fillSelect(){
+let s=$('pickSelect');
+let old=selected;
+s.innerHTML=jobs.map(j=>`<option value="${j.id}">${esc(j.address)} · ${esc(j.order)} · ${esc(j.name||j.part)}</option>`).join('');
+if(jobs.some(j=>j.id===old))s.value=old;
+else if(jobs.length)selected=jobs[0].id;
+else selected=null;
+}
+
+function choose(id){selected=id;tab('pick');$('pickSelect').value=id;showPick()}
+
+function showPick(){
+selected=$('pickSelect').value||selected;
+let j=jobs.find(x=>x.id===selected);
+if(!j){$('pickInfo').textContent='Нет выбранной позиции';$('counter').textContent='0 / 0';return}
+let c=counts[j.id]||{n:0,log:[]};
+$('pickInfo').innerHTML=`<b>${esc(j.name)}</b><br>Order: ${esc(j.order)} · Part: ${esc(j.part)}<br>Address: ${esc(j.address)}<br>Осталось: ${Math.max(0,j.qty-c.n)}`;
+$('counter').textContent=`${c.n} / ${j.qty}`;
+}
+
+function addCount(n){
+let j=jobs.find(x=>x.id===selected);if(!j)return;
+let c=counts[j.id]||{n:0,log:[]};
+let a=Math.min(n,Math.max(0,j.qty-c.n));
+if(!a){alert('Всё количество уже собрано');return}
+c.n+=a;c.log.push(a);counts[j.id]=c;
+save('hanza_counts',counts);showPick();
+}
+
+function undo(){
+let j=jobs.find(x=>x.id===selected);if(!j)return;
+let c=counts[j.id]||{n:0,log:[]};
+let n=c.log.pop();if(n)c.n=Math.max(0,c.n-n);
+counts[j.id]=c;save('hanza_counts',counts);showPick();
+}
+
+function finish(){
+let j=jobs.find(x=>x.id===selected);if(!j)return;
+let c=counts[j.id]||{n:0,log:[]};
+if(c.n<j.qty&&!confirm(`Собрано ${c.n} из ${j.qty}. Завершить?`))return;
+history.push({...j,done:c.n,date:Date.now()});
+jobs=jobs.filter(x=>x.id!==j.id);delete counts[j.id];selected=null;
+save('hanza_jobs',jobs);save('hanza_counts',counts);save('hanza_history',history);
+fillSelect();render();showPick();
+}
+
+function renderHistory(){
+$('historyList').innerHTML=history.length?history.slice().reverse().map(h=>`
+<div class="item"><b>${esc(h.name)}</b>
+<div class="small">Order ${esc(h.order)} · ${esc(h.address)}</div>
+<div class="small">Собрано ${h.done} из ${h.qty} · ${new Date(h.date).toLocaleString()}</div></div>`).join(''):'<p class="small">История пуста.</p>';
+}
+
+async function recognize(){
+let file=$('photoFile').files[0];
+if(!file){$('ocrStatus').textContent='Сначала выбери фото.';return}
+if(!window.Tesseract){$('ocrStatus').textContent='OCR не загрузился. Проверь интернет.';return}
+$('ocrStatus').textContent='Распознаю изображение...';
+try{
+let r=await Tesseract.recognize(file,'eng+rus',{
+logger:m=>{if(m.status)$('ocrStatus').textContent=m.status+(m.progress?' '+Math.round(m.progress*100)+'%':'')}
+});
+$('ocrText').value=r.data.text;
+$('ocrStatus').textContent='Готово. Проверь текст и нажми «Разобрать таблицу».';
+}catch(e){$('ocrStatus').textContent='Ошибка OCR: '+e.message}
+}
+
+function parseOCR(){
+let lines=$('ocrText').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+let hi=lines.findIndex(x=>/order/i.test(x)&&/(qty|quantity)/i.test(x));
+let headers=hi>=0?lines[hi].split(/\t|;|\||\s{2,}/).map(x=>x.toLowerCase()):[];
+if(hi>=0)lines=lines.slice(hi+1);
+let idx={
+order:headers.findIndex(x=>/order/.test(x)),
+address:headers.findIndex(x=>/address|location/.test(x)),
+part:headers.findIndex(x=>/part|item/.test(x)),
+qty:headers.findIndex(x=>/qty|quantity/.test(x)),
+name:headers.findIndex(x=>/name|description/.test(x))
+};
+previewRows=lines.map(line=>{
+let cells=line.split(/\t|;|\||\s{2,}/).map(x=>x.trim()).filter(Boolean);
+let d={order:'',address:'',part:'',qty:'',name:''};
+if(headers.length&&idx.qty>=0){
+for(let k in idx)if(idx[k]>=0)d[k]=cells[idx[k]]||'';
+}else{
+let nums=line.match(/\b\d+\b/g)||[];
+d.order=nums[0]||'';d.part=nums[1]||'';d.qty=nums[nums.length-1]||'';
+let a=line.match(/\b[A-Z]{1,4}-?\d{1,2}-?\d{1,2}\b/i);
+d.address=a?normAddress(a[0]):'';
+d.name=line.replace(/\b\d+\b/g,' ').replace(/\s{2,}/g,' ').trim();
+}
+return d;
+}).filter(d=>d.order||d.part||d.name);
+$('preview').innerHTML=previewRows.length?
+'<h3>Проверь распознанные строки</h3>'+previewRows.map((d,i)=>`
+<div class="item">
+<label><input type="checkbox" id="check${i}" checked style="width:auto"> Импортировать строку ${i+1}</label>
+<div class="row"><input id="o${i}" placeholder="Order" value="${esc(d.order)}"><input id="a${i}" placeholder="Address" value="${esc(d.address)}"></div>
+<div class="row"><input id="p${i}" placeholder="Part" value="${esc(d.part)}"><input id="q${i}" type="number" placeholder="Qty" value="${esc(d.qty)}"></div>
+<input id="n${i}" placeholder="Name" value="${esc(d.name)}">
+</div>`).join('')+
+'<button class="green" onclick="importRows()">Импортировать отмеченные</button>'
+:'Не удалось разобрать строки. Попробуй другое фото или введи текст вручную.';
+}
+
+function importRows(){
+let added=0,duplicates=0;
+previewRows.forEach((d,i)=>{
+if(!$('check'+i).checked)return;
+let x={
+order:$('o'+i).value.trim(),address:normAddress($('a'+i).value),
+part:$('p'+i).value.trim(),qty:Number($('q'+i).value)||1,
+name:$('n'+i).value.trim()
+};
+if(jobs.some(j=>j.order===x.order&&j.part===x.part&&j.address===x.address)){duplicates++;return}
+addJob(x);added++;
+});
+$('preview').innerHTML=`Добавлено: ${added}. Совпадений пропущено: ${duplicates}.`;
+render();fillSelect();
+}
+
+const numberWords={
+ноль:0,один:1,одна:1,одно:1,два:2,две:2,три:3,четыре:4,
+пять:5,шесть:6,семь:7,восемь:8,девять:9,десять:10,
+одиннадцать:11,двенадцать:12,тринадцать:13,четырнадцать:14,
+пятнадцать:15,шестнадцать:16,семнадцать:17,восемнадцать:18,
+девятнадцать:19,двадцать:20,тридцать:30,сорок:40,пятьдесят:50,сто:100
+};
+
+function getNumber(t){
+let m=t.match(/\d+/);if(m)return Number(m[0]);
+return t.toLowerCase().split(/[\s-]+/).reduce((a,w)=>a+(numberWords[w]||0),0);
+}
+
+function startVoice(){
+let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){$('voiceStatus').textContent='Голосовое распознавание не поддерживается этим браузером.';return}
+if(recognition)recognition.stop();
+recognition=new SR();
+recognition.lang='ru-RU';recognition.continuous=true;recognition.interimResults=true;
+recognition.onresult=e=>{
+let t='';
+for(let i=e.resultIndex;i<e.results.length;i++)t+=e.results[i][0].transcript;
+$('voiceStatus').textContent='Услышал: '+t;
+if(e.results[e.results.length-1].isFinal)voiceCommand(t.toLowerCase());
+};
+recognition.onerror=e=>$('voiceStatus').textContent='Ошибка микрофона: '+e.error;
+try{recognition.start();$('voiceStatus').textContent='Слушаю...'}catch(e){$('voiceStatus').textContent=e.message}
+}
+
+function stopVoice(){if(recognition)recognition.stop();$('voiceStatus').textContent='Остановлено.'}
+
+function voiceCommand(t){
+if(/сколько осталось|остаток/.test(t)){
+let j=jobs.find(x=>x.id===selected),c=j?(counts[j.id]||{n:0}):null;
+$('voiceStatus').textContent=j?`Собрано ${c.n}. Осталось ${Math.max(0,j.qty-c.n)}.`:'Выбери позицию.';
+return;
+}
+if(/отмени|отмена|назад/.test(t)){undo();$('voiceStatus').textContent='Последнее действие отменено.';return}
+if(/собрал|собрала|взял|взяла|добавь|добавить|ещё|еще/.test(t)){
+let n=getNumber(t)||1;addCount(n);$('voiceStatus').textContent='Добавлено: '+n;return;
+}
+$('voiceStatus').textContent='Команда не распознана: '+t;
+}
+
+render();fillSelect();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
+</script>
+</body>
+</html>
