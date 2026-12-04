@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17212b">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hanza">
+<title>Hanza — складской помощник</title>
+<style>
+:root{--bg:#f3f5f7;--panel:#fff;--ink:#17212b;--muted:#667382;--line:#dce2e8;--accent:#176b87;--good:#18794e;--bad:#b42318}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+header{background:#17212b;color:#fff;padding:17px 16px}header h1{font-size:20px;margin:0 0 4px}header p{margin:0;color:#c8d2dc;font-size:12px}
+nav{display:flex;gap:6px;overflow:auto;padding:9px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+nav button,.btn{border:0;border-radius:9px;padding:10px 12px;font-weight:650;white-space:nowrap}
+nav button{background:#eef2f5;color:#263746}nav button.active,.btn{background:var(--accent);color:white}
+main{max-width:850px;margin:auto;padding:13px}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:14px;margin-bottom:12px}
+h2{font-size:18px;margin:0 0 11px}h3{font-size:15px;margin:0 0 8px}
+small,.muted{color:var(--muted)}label{display:block;font-size:13px;color:#425466;font-weight:650;margin-top:5px}
+input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid #cbd5df;border-radius:9px;background:white;margin:4px 0 8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.stat{background:#f3f6f8;padding:10px;border-radius:9px}.stat b{display:block;font-size:20px}
+.item{border:1px solid var(--line);border-radius:10px;padding:11px;margin:8px 0}.item.done{background:#f0faf4;border-color:#9bcbb0}
+.tag{font-size:11px;border-radius:20px;padding:3px 8px;background:#edf1f4;color:#455564}
+.btn.secondary{background:#e9eef2;color:#243746}.btn.good{background:#e8f5ee;color:var(--good)}.btn.danger{background:#fff0ef;color:var(--bad)}
+.hidden{display:none!important}.qty{font-size:30px;font-weight:750;font-variant-numeric:tabular-nums}
+.progress{height:8px;background:#e7edf1;border-radius:10px;overflow:hidden;margin:8px 0}.progress span{display:block;height:100%;background:var(--good)}
+.notice{padding:10px;border-radius:9px;background:#fff7e8;color:#754600;font-size:13px}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}
+</style></head>
+<body>
+<header><h1>Hanza · складской помощник</h1><p>Тестовый прототип · хранит данные локально в браузере</p></header>
+<nav>
+<button class="active" data-tab="jobs">Рабочие</button><button data-tab="pick">Сбор</button><button data-tab="history">Выполнено</button><button data-tab="kanban">Канбан</button>
+</nav>
+<main>
+<section id="jobs" class="tab">
+<div class="panel"><div class="row between"><h2>Рабочие задания</h2><span class="tag" id="jobCount">0 активных</span></div>
+<p class="muted">Добавляй только реальные строки из своих рабочих документов. Прототип ничего не придумывает и не ищет адреса вне загруженных строк.</p>
+<label>Название работы / Name</label><input id="jobName" placeholder="Например, Upper Door Assembly v2 PL">
+<label>Номер заказа / M-Order</label><input id="jobOrder" placeholder="Номер заказа">
+<label>Part number</label><input id="jobPart" placeholder="Артикул">
+<label>Адрес из рабочки</label><input id="jobLoc" placeholder="Например, AK-25-03">
+<div class="grid"><div><label>Количество всего</label><input id="jobQty" type="number" min="1" placeholder="18"></div><div><label>Количество на одну штуку</label><input id="jobPer" type="number" min="0" step="any" placeholder="1"></div></div>
+<button class="btn" onclick="addJob()">Добавить позицию</button>
+<button class="btn secondary" onclick="seed()">Загрузить пример из ранее присланной рабочки</button>
+</div><div class="panel"><h2>Активные позиции</h2><div id="jobList"></div></div>
+</section>
+<section id="pick" class="tab hidden">
+<div class="panel"><h2>Выбор места / позиции</h2><p class="muted">Список формируется только из адресов, которые есть в добавленных строках. Выбери адрес — увидишь позиции и разбивку по заказам.</p>
+<label>Адрес склада</label><select id="locSelect" onchange="showLocation()"><option value="">Сначала добавь рабочку</option></select><div id="locResults"></div></div>
+<div class="panel" id="counterPanel"><h2>Голосовой счётчик</h2><div class="notice">Сначала выбери конкретную позицию в списке выше. Распознавание речи зависит от браузера и может требовать интернет; ручной счётчик работает автономно.</div><div id="activePick" class="muted">Позиция не выбрана</div><div class="row between"><div><small>Собрано</small><div class="qty" id="pickedQty">0</div></div><div><small>Осталось</small><div class="qty" id="leftQty">—</div></div></div>
+<div class="progress"><span id="bar" style="width:0%"></span></div>
+<div class="row"><input style="max-width:120px" id="addQty" type="number" min="1" value="1"><button class="btn" onclick="addCount()">Добавить</button><button class="btn secondary" onclick="undoCount()">Отменить последнее</button></div>
+<div class="row"><button class="btn" onclick="startVoice()">🎙 Голосовой ввод</button><button class="btn secondary" onclick="stopVoice()">Стоп</button></div><small id="voiceStatus">Голосовой ввод не запущен.</small><p><button class="btn good" onclick="finishPick()">Подтвердить выполнение позиции</button></p></div>
+</section>
+<section id="history" class="tab"><div class="panel"><h2>Выполненные работы</h2><p class="muted">Сохраняются название работы, Part number, заказ, адрес, количество и время начала/завершения.</p><div id="historyList"></div></div></section>
+<section id="kanban" class="tab hidden"><div class="panel"><h2>Заметка Канбан</h2><label>Место назначения</label><input id="kLoc" placeholder="Например, AIOT-4302"><label>Материал / Part number</label><input id="kPart" placeholder="Номер материала"><label>Количество (если известно)</label><input id="kQty" type="number" min="0" placeholder="Необязательно"><label>Комментарий / откуда перевезти</label><textarea id="kNote" rows="2" placeholder="Что нужно пополнить"></textarea><button class="btn" onclick="addKanban()">Сохранить заметку</button></div><div class="panel"><h2>Список заметок</h2><div id="kanbanList"></div></div></section>
+</main><footer>Hanza · данные хранятся на этом устройстве. Перед рабочим использованием сверяй каждую позицию с бумажной рабочкой.</footer>
+<script>
+const get=(k,d=[])=>JSON.parse(localStorage.getItem('hanza_'+k)||JSON.stringify(d));
+const put=(k,v)=>localStorage.setItem('hanza_'+k,JSON.stringify(v));
+let jobs=get('jobs'),hist=get('history'),kanban=get('kanban'),active=null,counts={},startedAt=null;
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function addJob(){let j={id:Date.now()+Math.random(),name:jobName.value.trim(),order:jobOrder.value.trim(),part:jobPart.value.trim(),loc:jobLoc.value.trim().toUpperCase(),qty:+jobQty.value,per:+jobPer.value||null,created:new Date().toISOString(),done:false};if(!j.name||!j.part||!j.loc||!j.qty||j.qty<1){alert('Заполни Name, Part number, адрес и количество.');return}jobs.push(j);put('jobs',jobs);[jobName,jobOrder,jobPart,jobLoc,jobQty,jobPer].forEach(x=>x.value='');render()}
+function seed(){if(jobs.some(j=>j.part==='10022570')){alert('Пример уже добавлен.');return}jobs.push({id:Date.now(),name:'Upper Door Assembly v2 PL',order:'794873',part:'10022570',loc:'',qty:18,per:1,done:false,created:new Date().toISOString(),needsLocation:true});put('jobs',jobs);alert('Добавлена строка из ранее обсуждавшейся рабочки. Адрес в доступной расшифровке не указан — внеси его вручную, когда сверишь с оригиналом.');render()}
+function render(){jobCount.textContent=jobs.filter(j=>!j.done).length+' активных';jobList.innerHTML=jobs.length?jobs.map(j=>`<div class="item ${j.done?'done':''}"><div class="row between"><strong>${esc(j.name)}</strong><span class="tag">${j.done?'Выполнено':'В работе'}</span></div><div>Part number: <b>${esc(j.part)}</b> · Заказ: ${esc(j.order||'—')}</div><div>Адрес: <b>${esc(j.loc||'не указан')}</b> · Количество: <b>${j.qty}</b></div>${j.needsLocation?'<small>Адрес нужно сверить с исходной рабочкой.</small>':''}<div class="row"><button class="btn secondary" onclick="editJob('${j.id}')">Изменить</button><button class="btn danger" onclick="deleteJob('${j.id}')">Удалить</button></div></div>`).join(''):'<p class="muted">Пока нет добавленных позиций.</p>';
+let locs=[...new Set(jobs.filter(j=>j.loc&&!j.done).map(j=>j.loc))].sort();locSelect.innerHTML='<option value="">Выбери адрес</option>'+locs.map(l=>`<option>${esc(l)}</option>`).join('');renderHistory();renderKanban()}
+function editJob(id){let j=jobs.find(x=>String(x.id)===id);if(!j)return;let loc=prompt('Адрес из рабочки:',j.loc||'');if(loc===null)return;let qty=prompt('Общее количество:',j.qty);if(qty===null)return;j.loc=loc.trim().toUpperCase();j.qty=+qty||j.qty;put('jobs',jobs);render()}
+function deleteJob(id){if(confirm('Удалить эту позицию?')){jobs=jobs.filter(j=>String(j.id)!==id);put('jobs',jobs);render()}}
+function showLocation(){let loc=locSelect.value;let list=jobs.filter(j=>j.loc===loc&&!j.done);locResults.innerHTML=list.length?list.map(j=>`<div class="item"><strong>${esc(j.part)}</strong> — ${esc(j.name)}<div>Заказ ${esc(j.order||'—')} · нужно собрать ${j.qty}</div><button class="btn" onclick="selectPick('${j.id}')">Выбрать эту позицию</button></div>`).join(''):'<p class="muted">По этому адресу нет незавершённых позиций из загруженных рабочих.</p>'}
+function selectPick(id){active=jobs.find(j=>String(j.id)===id);if(!active)return;counts[id]=counts[id]||{n:0,log:[]};startedAt=startedAt||new Date().toISOString();activePick.innerHTML=`<b>${esc(active.part)}</b> · ${esc(active.name)}<br>Заказ ${esc(active.order||'—')} · ${esc(active.loc)}`;updateCounter();document.getElementById('counterPanel').scrollIntoView({behavior:'smooth',block:'start'})}
+function updateCounter(){let c=active?counts[active.id]:null,n=c?c.n:0,q=active?active.qty:0;pickedQty.textContent=n;leftQty.textContent=active?Math.max(0,q-n):'—';bar.style.width=(active?Math.min(100,n/q*100):0)+'%'}
+function addCount(){if(!active){alert('Сначала выбери позицию.');return}let n=+addQty.value;if(!n||n<1)return;let c=counts[active.id];c.n+=n;c.log.push(n);put('counts',counts);updateCounter();if(c.n>=active.qty){voiceSay('Количество достигнуто. Собрано '+c.n+' штук.');}}
+function undoCount(){if(!active)return;let c=counts[active.id],last=c.log.pop();if(last!==undefined)c.n=Math.max(0,c.n-last);put('counts',counts);updateCounter()}
+function finishPick(){if(!active)return alert('Сначала выбери позицию.');let c=counts[active.id];if(c.n!==active.qty&&!confirm(`По рабочке нужно ${active.qty}, счётчик показывает ${c.n}. Всё равно закрыть позицию?`))return;active.done=true;let end=new Date().toISOString();hist.unshift({name:active.name,part:active.part,order:active.order,loc:active.loc,target:active.qty,picked:c.n,start:startedAt||active.created,end});put('jobs',jobs);put('history',hist);active=null;startedAt=null;activePick.textContent='Позиция не выбрана';updateCounter();render();locResults.innerHTML='';alert('Позиция перенесена в выполненные.')}
+function voiceSay(s){if('speechSynthesis'in window){let u=new SpeechSynthesisUtterance(s);u.lang='ru-RU';speechSynthesis.speak(u)}}
+let recognition=null;function startVoice(){if(!active)return alert('Сначала выбери позицию.');let R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){voiceStatus.textContent='В этом браузере нет распознавания речи. Используй ручной счётчик.';return}recognition=new R();recognition.lang='ru-RU';recognition.continuous=true;recognition.interimResults=false;recognition.onresult=e=>{let t=e.results[e.results.length-1][0].transcript.toLowerCase();let m=t.match(/(?:собрал|взял|добавь|ещ[её])\s*(\d+)/);if(m){addQty.value=m[1];addCount();voiceStatus.textContent='Распознано: '+t}else if(t.includes('сколько осталось')){voiceSay('Осталось '+Math.max(0,active.qty-counts[active.id].n)+' штук')}else if(t.includes('отмени последнее')){undoCount();voiceSay('Последнее добавление отменено')}else{voiceStatus.textContent='Неоднозначная команда: '+t+' — количество не изменено.'}};recognition.onerror=e=>voiceStatus.textContent='Ошибка голосового ввода: '+e.error;recognition.onend=()=>voiceStatus.textContent='Голосовой ввод остановлен.';try{recognition.start();voiceStatus.textContent='Слушаю. Например: «собрал 5».'}catch(e){voiceStatus.textContent='Не удалось запустить микрофон. Проверь разрешение Safari.'}}
+function stopVoice(){if(recognition)recognition.stop()}
+function renderHistory(){historyList.innerHTML=hist.length?hist.map(h=>`<div class="item"><strong>${esc(h.name)}</strong><div>Part number: ${esc(h.part)} · Заказ: ${esc(h.order||'—')}</div><div>Место: ${esc(h.loc||'—')} · По заданию: ${h.target} · Счётчик: ${h.picked}</div><small>Начало: ${new Date(h.start).toLocaleString('ru-RU')}<br>Завершение: ${new Date(h.end).toLocaleString('ru-RU')}</small></div>`).join(''):'<p class="muted">Пока нет закрытых позиций.</p>'}
+function addKanban(){if(!kLoc.value.trim()||!kPart.value.trim())return alert('Укажи место и материал.');kanban.unshift({loc:kLoc.value.trim().toUpperCase(),part:kPart.value.trim(),qty:kQty.value,note:kNote.value.trim(),status:'Ожидает',date:new Date().toISOString()});put('kanban',kanban);kLoc.value=kPart.value=kQty.value=kNote.value='';renderKanban()}
+function renderKanban(){kanbanList.innerHTML=kanban.length?kanban.map((k,i)=>`<div class="item"><strong>${esc(k.loc)}</strong> · Материал ${esc(k.part)}<div>Количество: ${esc(k.qty||'не указано')} · ${esc(k.status)}</div><div>${esc(k.note)}</div><small>${new Date(k.date).toLocaleString('ru-RU')}</small><div><button class="btn good" onclick="kanban[i].status='Выполнено';put('kanban',kanban);renderKanban()">Отметить выполненным</button></div></div>`).join(''):'<p class="muted">Заметок пока нет.</p>'}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');document.querySelectorAll('.tab').forEach(x=>x.classList.add('hidden'));document.getElementById(b.dataset.tab).classList.remove('hidden')});
+counts=get('counts',{});
+render();
+if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(() => {})); }
+</script></body></html>
